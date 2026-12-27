@@ -1,38 +1,57 @@
-
 import torch
-import torch.nn.functional as F
+
+from model import cfg_velocity
+
+ACTIVE_CHANNELS = (0, 1, 3, 3, 5, 5)
 
 
-def conditional_flow_matching_loss(model, x1, c):
+def channel_mask(c, like):
+    n = torch.tensor(ACTIVE_CHANNELS, device=like.device)[c]
+    mask = torch.arange(5, device=like.device)[None, :] < n[:, None]
+    return mask[:, None, :, None, None].to(like.dtype)
 
-    batch_size = x1.shape[0]
-    device = x1.device
 
-    x0 = torch.randn_like(x1)
+def conditional_flow_matching_loss(model, x1, c, p_uncond=0.1):
+    B, T, _, H, W = x1.shape
+    mask = channel_mask(c, x1)
 
-    t = torch.rand(batch_size, device=device)
-
-    t_view = t.view(batch_size, 1, 1, 1)
+    x1 = x1 * mask
+    x0 = torch.randn_like(x1) * mask
+    t = torch.rand(B, device=x1.device)
+    t_view = t.view(B, 1, 1, 1, 1)
     xt = (1 - t_view) * x0 + t_view * x1
-
     target = x1 - x0
 
-    prediction = model(xt, t, c)
+    drop = torch.rand(B, device=c.device) < p_uncond
+    c_in = torch.where(drop, torch.zeros_like(c), c)
 
-    loss = F.mse_loss(prediction, target)
+    pred = model(xt, t, c_in)
 
-    return loss
+    error = ((pred - target) ** 2 * mask).sum(dim=(1, 2, 3, 4))
+    count = mask.sum(dim=(1, 2, 3, 4)) * T * H * W
+    return (error / count).mean()
+
+
+@torch.no_grad()
+def sample(model, c, T=20, size=64, steps=50, cfg_scale=1.0):
+    model.eval()
+    x = torch.randn(len(c), T, 5, size, size, device=c.device)
+    mask = channel_mask(c, x)
+    x = x * mask
+    for k in range(steps):
+        t = torch.full((len(c),), k / steps, device=c.device)
+        x = x + cfg_velocity(model, x, t, c, cfg_scale) * mask / steps
+    return x
 
 
 if __name__ == "__main__":
-    from v01.model import ConditionalFlowModel
+    from model import SpatioTemporalUNet
 
-    model = ConditionalFlowModel()
-
-    x1 = torch.randn(4, 16, 128, 128)
-    c = torch.tensor([1, 2, 1, 2])
+    model = SpatioTemporalUNet()
+    x1 = torch.randn(2, 20, 5, 32, 32)
+    c = torch.tensor([1, 4])
 
     loss = conditional_flow_matching_loss(model, x1, c)
-
-    print("CFM Loss:", loss.item())
-
+    loss.backward()
+    print("CFM loss:", loss.item())
+    print("sample:", sample(model, c, size=32, steps=2).shape)
