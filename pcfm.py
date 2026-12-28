@@ -1,4 +1,5 @@
-"""PCFM (lambda = 0) поверх CFG.
+"""
+PCFM (lambda = 0) поверх CFG
 
 stats = {class_id: (mean, std)}, списки из 5 чисел (для пустых каналов 0 и 1):
 x_физ = x_норм * std + mean
@@ -9,7 +10,7 @@ from flow_matching import channel_mask
 from model import cfg_velocity
 
 ACE, NS, CE = (1,), (2, 3), (4, 5)
-EPS = 220.0  # коэффициент реакции Аллена–Кана в PDEGym ACE
+EPS = 220.0  # коэффициент реакции Аллена-Кана в PDEGym ACE
 
 
 def project_ace(u, eps=EPS, iters=3):
@@ -29,7 +30,7 @@ def project_ace(u, eps=EPS, iters=3):
     prev, _ = energy_and_grad(u[0, 0])
     for t in range(1, len(u)):
         a = u[t, 0]
-        for _ in range(iters):               # шаги Ньютона, только если E выросла
+        for _ in range(iters):               
             E, g = energy_and_grad(a)
             if E <= prev:
                 break
@@ -40,7 +41,7 @@ def project_ace(u, eps=EPS, iters=3):
 
 
 def project_ns(u):
-    """u: (T, 5, H, W), физ. величины. div(u,v)=0, средние как в кадре 0."""
+    """u: (T, 5, H, W), физ. величины; div(u,v)=0, средние как в кадре 0"""
     u = u.clone()
     H, W = u.shape[-2:]
     kx = torch.fft.fftfreq(H, 1 / H, device=u.device)
@@ -60,7 +61,7 @@ def project_ns(u):
 
 
 def project_ce(u):
-    """Средние rho, rho*u, rho*v, E в каждом кадре как в кадре 0."""
+    """Средние rho, rho*u, rho*v, E в каждом кадре как в кадре 0"""
     u = u.clone()
     u[:, 0] = u[:, 0].clamp_min(1e-3)        # плотность положительна
     mean = lambda a: a.mean((-2, -1), keepdim=True)
@@ -75,7 +76,7 @@ def project_ce(u):
 
 
 def project(x, class_id, stats):
-    """x: (T, 5, H, W) в нормированных величинах."""
+    """x: (T, 5, H, W) в нормированных величинах"""
     mean, std = (torch.tensor(s, device=x.device, dtype=x.dtype)[:, None, None]
                  for s in stats[class_id])
     phys = x * std + mean
@@ -88,7 +89,7 @@ def project(x, class_id, stats):
 
 @torch.no_grad()
 def sample_pcfm(model, c, stats, T=20, size=64, steps=50, cfg_scale=1.0):
-    """c: (B,) ID классов. Возвращает нормированные поля."""
+    """c: (B,) ID классов; возвращает нормированные поля"""
     model.eval()
     u0 = torch.randn(len(c), T, 5, size, size, device=c.device)
     mask = channel_mask(c, u0)
@@ -98,8 +99,8 @@ def sample_pcfm(model, c, stats, T=20, size=64, steps=50, cfg_scale=1.0):
         tau, tau_next = k / steps, (k + 1) / steps
         t = torch.full((len(c),), tau, device=c.device)
         v = cfg_velocity(model, u, t, c, cfg_scale) * mask
-        u1 = u + (1 - tau) * v               # прогноз конца одним шагом
+        u1 = u + (1 - tau) * v
         u1 = torch.stack([project(x, int(k_), stats) for x, k_ in zip(u1, c)])
-        # шаг к спроецированному прогнозу; без проекции это обычный Эйлер
+        # шаг к спроецированному прогнозу
         u = u + (tau_next - tau) / (1 - tau) * (u1 - u)
     return u

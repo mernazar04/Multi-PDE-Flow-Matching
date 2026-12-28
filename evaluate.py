@@ -1,7 +1,3 @@
-"""Сравнивает gen_{класс}_{режим}.npy с test: python evaluate.py
-
-Всё считается на CPU в физических величинах. -> metrics.csv, fig_{класс}.png
-"""
 import argparse
 import csv
 from pathlib import Path
@@ -13,7 +9,7 @@ import numpy as np
 
 CHANNELS = {"ace": 1, "ns_gauss": 3, "ns_sines": 3, "ce_rp": 5, "ce_gauss": 5}
 MODES = ["cond", "cfg", "cfg_pcfm"]
-N_REF = 64  # сколько test samples брать для эталонной статистики
+N_REF = 64
 
 
 def load_real(name, size):
@@ -33,7 +29,6 @@ def load_real(name, size):
 
 
 def violation(name, x):
-    """NS: RMS дивергенции / RMS градиента. CE: дрейф средних / |кадр 0|."""
     if name.startswith("ns"):
         h = x.shape[-1]
         k = np.fft.fftfreq(h, 1 / h)
@@ -58,7 +53,6 @@ def violation(name, x):
 
 
 def spectrum(x):
-    """Средний радиальный энергетический спектр по каждому каналу."""
     h = x.shape[-1]
     p = (np.abs(np.fft.fft2(x) / h**2) ** 2).mean((0, 1))        # (C, H, W)
     k = np.fft.fftfreq(h, 1 / h)

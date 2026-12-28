@@ -13,7 +13,6 @@ MODES = ["cond", "cfg", "cfg_pcfm"]
 
 
 def prepare(x, size):
-    """(N, 4, H, W) -> уменьшение до size и стандартизация каждого sample."""
     n, t, h, _ = x.shape
     f = h // size
     x = x.reshape(n, t, size, f, size, f).mean((3, 5))
@@ -84,7 +83,7 @@ def main():
         for ids in torch.randperm(len(xtr)).split(32):
             x = xtr[ids].to(device)
             shift = torch.randint(0, args.size, (2,)).tolist()
-            x = torch.roll(x, shift, (2, 3))      # периодический сдвиг
+            x = torch.roll(x, shift, (2, 3))
             loss = F.cross_entropy(model(x), ytr[ids].to(device))
             opt.zero_grad()
             loss.backward()

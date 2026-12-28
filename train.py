@@ -5,20 +5,22 @@ python train.py --resume      # продолжить с last.pt
 """
 import argparse
 import copy
+from pathlib import Path
 
 import torch
 from tqdm import tqdm
 from torch.utils.data import DataLoader, Subset, WeightedRandomSampler
+from torch.utils.checkpoint import checkpoint
 
-from old.dataset_old import CLASSES, PDEDataset
+from dataset import CLASSES, PDEDataset, suffix
 from flow_matching import conditional_flow_matching_loss as cfm_loss
-from model import SpatioTemporalUNet
+from model import SpatioTemporalUNet, SpatioTemporalBlock
 
 p = argparse.ArgumentParser()
 p.add_argument("--epochs", type=int, default=100)
 p.add_argument("--batch", type=int, default=1)
-p.add_argument("--accum", type=int, default=4)       # эффективный батч = batch*accum
-p.add_argument("--per-epoch", type=int, default=1000)  # samples за эпоху
+p.add_argument("--accum", type=int, default=4)       
+p.add_argument("--per-epoch", type=int, default=1000)
 p.add_argument("--val-per-class", type=int, default=20)
 p.add_argument("--no-amp", action="store_true")
 p.add_argument("--size", type=int, default=64)
@@ -26,11 +28,22 @@ p.add_argument("--lr", type=float, default=1e-4)
 p.add_argument("--workers", type=int, default=0)
 p.add_argument("--overfit", action="store_true")
 p.add_argument("--resume", action="store_true")
+p.add_argument("--low-mem", action="store_true")
+
+
+def enable_low_mem():
+    forward = SpatioTemporalBlock.forward
+
+    def patched(self, x, condition):
+        if torch.is_grad_enabled():
+            return checkpoint(forward, self, x, condition, use_reentrant=False)
+        return forward(self, x, condition)
+
+    SpatioTemporalBlock.forward = patched
 
 
 @torch.no_grad()
 def validate(model, loaders, device):
-    """Loss по каждому классу с одними и теми же x0 и t в каждую эпоху."""
     model.eval()
     result = {}
     with torch.random.fork_rng(devices=[0] if device == "cuda" else []):
@@ -51,12 +64,18 @@ def main():
     amp = device == "cuda" and not args.no_amp
     torch.manual_seed(42)
 
+    if args.low_mem:
+        enable_low_mem()
+    Path("checkpoints").mkdir(exist_ok=True)
+    last_path = f"checkpoints/last{suffix(args.size)}.pt"
+    best_path = f"checkpoints/best{suffix(args.size)}.pt"
+
     model = SpatioTemporalUNet().to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr)
     scaler = torch.amp.GradScaler("cuda", enabled=amp)
 
     def step(batches, p_uncond=0.1):
-        """Один шаг оптимизатора с накоплением градиента по батчам."""
+        """Один шаг оптимизатора с накоплением градиента по батчам"""
         model.train()
         opt.zero_grad(set_to_none=True)
         total = 0.0
@@ -74,7 +93,7 @@ def main():
 
     train_ds = PDEDataset("train", size=args.size)
 
-    if args.overfit:  # по одному sample из КАЖДОГО из пяти классов по очереди
+    if args.overfit:
         fixed = []
         for k in CLASSES.values():
             x, c = train_ds[train_ds.labels.index(k)]
@@ -105,7 +124,7 @@ def main():
     ema = copy.deepcopy(model).eval().requires_grad_(False)
     start, updates, best = 0, 0, float("inf")
     if args.resume:
-        ck = torch.load("last.pt", map_location=device)
+        ck = torch.load(last_path, map_location=device)
         model.load_state_dict(ck["model"])
         ema.load_state_dict(ck["ema"])
         opt.load_state_dict(ck["opt"])
@@ -142,9 +161,9 @@ def main():
               "opt": opt.state_dict(), "scaler": scaler.state_dict(),
               "epoch": epoch, "updates": updates, "best": best,
               "size": args.size}
-        torch.save(ck, "last.pt")
+        torch.save(ck, last_path)
         if is_best:
-            torch.save(ck, "best.pt")
+            torch.save(ck, best_path)
 
 
 if __name__ == "__main__":

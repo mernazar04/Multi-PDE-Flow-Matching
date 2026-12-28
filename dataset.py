@@ -26,7 +26,6 @@ class PDEDataset(Dataset):
         self.stats = load_stats(size) if normalize else None
         self.arrays, self.index, self.labels = [], [], []
         for name, class_id in CLASSES.items():
-            # подходит и ce_rp.npy, и ce_rp_1.npy + ce_rp_2.npy
             files = sorted((Path(root) / split).glob(f"{name}*.npy"))
             if not files:
                 raise FileNotFoundError(f"Нет {name}*.npy в {root}/{split}")
